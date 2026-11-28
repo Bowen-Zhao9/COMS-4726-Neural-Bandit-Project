@@ -2,7 +2,7 @@
 import numpy as np
 
 from reproduce import bandits as baseline
-from improvement.adamw import AdamW
+from improvement.adamw.adamw import AdamW
 
 ADAMW_LRS = (1e-3, 3e-3, 1e-2)
 

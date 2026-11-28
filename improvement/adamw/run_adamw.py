@@ -13,7 +13,7 @@ from time import perf_counter
 import numpy as np
 
 from reproduce import bandits, data
-from improvement.adamw_bandit import ADAMW_LRS, AdamWNeuralBandit
+from improvement.adamw.adamw_bandit import ADAMW_LRS, AdamWNeuralBandit
 
 OPT, DRIFT, EVERY = 0.93, 500_000, 10_000
 

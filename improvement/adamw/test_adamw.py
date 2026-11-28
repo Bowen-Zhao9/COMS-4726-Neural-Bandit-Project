@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 import numpy as np
 
-from improvement.adamw import AdamW
-from improvement.adamw_bandit import AdamWCommittee, AdamWNeuralBandit
-from improvement import run_adamw as runner
+from improvement.adamw.adamw import AdamW
+from improvement.adamw.adamw_bandit import AdamWCommittee, AdamWNeuralBandit
+from improvement.adamw import run_adamw as runner
 from reproduce import bandits
 
 
