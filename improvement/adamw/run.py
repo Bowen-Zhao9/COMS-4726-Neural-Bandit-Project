@@ -1,16 +1,26 @@
-"""Run from repository root with python -m improvement.run_adamw --help."""
+"""Run AdamW NB2/NB3 and save results beside this script.
+
+    python run.py
+    python run.py --T 50000 --seeds 1 --out /tmp/adamw_smoke
+"""
 import os
 
 for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
     os.environ.setdefault(name, "1")
 
 import argparse
+import sys
 import json
 from multiprocessing import Pool
 from pathlib import Path
 from time import perf_counter
 
 import numpy as np
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
 
 from reproduce import bandits, data
 from improvement.adamw.adamw_bandit import ADAMW_LRS, AdamWNeuralBandit
@@ -42,7 +52,8 @@ def run(task):
         if (t + 1) % EVERY == 0:
             curve[(t + 1) // EVERY] = OPT * (t + 1) - total
     seconds = perf_counter() - before
-    stem = f"{name}_{'nonstat' if drift else 'stat'}_seed{seed}"
+    result_name = f"{name}_adamw" if args.optimizer == "adamw" else name
+    stem = f"{result_name}_{'nonstat' if drift else 'stat'}_seed{seed}"
     np.save(Path(args.out) / f"{stem}.npy", curve)
     summary = dict(algorithm=name, drift=drift, seed=seed, start=start,
                    steps=args.T, reward=total, final_regret=OPT * args.T - total,
@@ -61,7 +72,7 @@ def main():
     parser.add_argument("--seed-offset", type=int, default=0)
     parser.add_argument("--algos", nargs="+", choices=("nb2", "nb3"), default=["nb2", "nb3"])
     parser.add_argument("--jobs", type=int, default=1)
-    parser.add_argument("--out", required=True)
+    parser.add_argument("--out", default=None)
     args = parser.parse_args()
     if args.T <= 0 or args.T % EVERY:
         parser.error("T must be a positive multiple of 10000")
@@ -71,8 +82,13 @@ def main():
         parser.error("learning rates must be finite and positive")
     if not np.isfinite(args.weight_decay) or args.weight_decay < 0:
         parser.error("weight-decay must be finite and nonnegative")
-    # Never overwrite an earlier experiment. Use a fresh output directory.
-    Path(args.out).mkdir(parents=True, exist_ok=False)
+    if args.out is None:
+        args.out = str(HERE / ("results" if args.optimizer == "adamw" else "results_sgd"))
+    # An empty results directory may already be tracked with .gitkeep.
+    output = Path(args.out)
+    if output.exists() and any(p.name != ".gitkeep" for p in output.iterdir()):
+        parser.error("Output directory contains previous results; choose a fresh --out directory")
+    output.mkdir(parents=True, exist_ok=True)
     settings = dict(vars(args), baseline_commit="5a4c5638722d3d225d2844a2db00730cb06000ca",
                     effective_lrs=list(bandits.LRS if args.optimizer == "sgd" else args.lrs),
                     effective_weight_decay=0 if args.optimizer == "sgd" else args.weight_decay,

@@ -9,7 +9,7 @@ import numpy as np
 
 from improvement.adamw.adamw import AdamW
 from improvement.adamw.adamw_bandit import AdamWCommittee, AdamWNeuralBandit
-from improvement.adamw import run_adamw as runner
+from improvement.adamw import run as runner
 from reproduce import bandits
 
 
@@ -108,6 +108,20 @@ class AdamWTests(unittest.TestCase):
                         self.assertTrue(np.isfinite(summary["final_regret"]))
             self.assertEqual(len(list(Path(out).glob("*.npy"))), 4)
             self.assertEqual(len(list(Path(out).glob("*.json"))), 4)
+            self.assertTrue((Path(out) / "nb2_adamw_stat_seed0.npy").is_file())
+
+    def test_plot_requires_matching_seeds_and_horizon(self):
+        from improvement.adamw.plot import load_curves
+
+        with tempfile.TemporaryDirectory() as out:
+            for seed in (0, 1):
+                np.save(Path(out) / f"nb2_adamw_stat_seed{seed}.npy", [0., 100., 200.])
+            curves = load_curves(out, "nb2_adamw", "stat", range(2), 20_000)
+            self.assertEqual(curves.shape, (2, 3))
+            with self.assertRaises(FileNotFoundError):
+                load_curves(out, "nb2_adamw", "stat", range(3), 20_000)
+            with self.assertRaises(ValueError):
+                load_curves(out, "nb2_adamw", "stat", range(2), 30_000)
 
 
 if __name__ == "__main__":
