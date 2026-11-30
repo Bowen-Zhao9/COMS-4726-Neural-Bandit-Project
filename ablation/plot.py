@@ -1,10 +1,12 @@
 """Ablation figures for issue #8: all eight on/off combinations of shared / bce / adamw, for NB2 and NB3.
 
-    python ablation/plot.py                 # ablation/ablation_final.png, ablation/ablation_curves.png, summary table
+    python ablation/plot.py                 # the three figures below in ablation/, and a summary table
     python ablation/plot.py --seeds 5       # only seeds 0-4
 
-ablation_final.png   final cumulative regret (t = T) of every configuration: mean over seeds with a 95% t-interval.
-ablation_curves.png  mean regret curves of the baseline, each single improvement and all three together.
+ablation_final.png      final cumulative regret (t = T) of every configuration: mean over seeds with a 95% t-interval.
+ablation_reduction.png  regret reduction vs. the baseline at t = T, 1 - regret / baseline regret (higher is better):
+                        mean over seeds with a 95% bootstrap interval.
+ablation_curves.png     mean regret curves of the baseline, each single improvement and all three together.
 
 Rows 1, 2, 3 and 8 come from improvement/shared_committee, improvement/logit_bce, improvement/adamw and reproduce
 (ablation_bandit.py reproduces them exactly for the same seed); rows 4-7 from ablation/results.
@@ -88,6 +90,7 @@ def style_axes(ax, grid):
 
 thousands = FuncFormatter(lambda v, _: "0" if v == 0 else f"{v / 1e3:.0f}k")
 millions = FuncFormatter(lambda v, _: "0" if v == 0 else f"{v / 1e6:g}M")
+percent = FuncFormatter(lambda v, _: f"{v:.0f}%")
 
 
 def plot_final(curves, n, T, out):
@@ -119,6 +122,57 @@ def plot_final(curves, n, T, out):
                bbox_to_anchor=(0.5, 1.0))
     fig.text(0.99, 0.01, f"Mean of {n} seeds, bars show 95% CI; dotted line = that algorithm's baseline. Lower is better.",
              ha="right", va="bottom", fontsize=8, color=MUTED)
+    fig.tight_layout(rect=(0, 0.03, 1, 0.95))
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
+    print("saved", out)
+
+
+def reduction(curves, config, algo, stream, rng, draws=10_000):
+    """Final regret reduction vs. the baseline, 1 - mean(config) / mean(baseline), and its 95% bootstrap interval.
+    The seeds of the configuration and of the baseline are resampled independently."""
+    c, b = curves[config, algo, stream][:, -1], curves["baseline", algo, stream][:, -1]
+    point = 1 - c.mean() / b.mean()
+    if len(c) < 2:
+        return point, point, point
+    ratio = rng.choice(c, (draws, len(c))).mean(1) / rng.choice(b, (draws, len(b))).mean(1)
+    lo, hi = np.percentile(1 - ratio, [2.5, 97.5])
+    return point, lo, hi
+
+
+def plot_reduction(curves, n, T, out):
+    """Horizontal bars of the regret reduction vs. the baseline at t = T: one row per configuration, NB2 and NB3
+    side by side, one panel per stream, one shared x axis. The baseline is the zero line."""
+    configs = ORDER[1:]
+    rng = np.random.default_rng(0)
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.4), sharex=True, sharey=True)
+    rows = np.arange(len(configs))[::-1]  # single improvements at the top, all three at the bottom
+    h = 0.36
+    for ax, stream in zip(axes, STREAMS):
+        for j, algo in enumerate(("nb2", "nb3")):
+            r = 100 * np.array([reduction(curves, c, algo, stream, rng) for c in configs])  # (configs, 3)
+            y = rows + (h / 2 + 0.02 if j == 0 else -h / 2 - 0.02)
+            ax.barh(y, r[:, 0], height=h, color=ALGO_COLOR[algo], zorder=2)
+            ax.errorbar(r[:, 0], y, xerr=[r[:, 0] - r[:, 1], r[:, 2] - r[:, 0]], fmt="none", ecolor=INK,
+                        elinewidth=1, capsize=2.5, zorder=3)
+            ax.text(r[-1, 2] + 0.8, y[-1], f"{r[-1, 0]:.1f}%", va="center", ha="left", fontsize=8.5, color=INK)
+        ax.axvline(0, color=INK2, lw=1, zorder=2.5)  # the baseline
+        for boundary in (2.5, 5.5):  # separate 1 / 2 / 3 improvements
+            ax.axhline(rows[0] - boundary, color=AXIS, lw=0.6)
+        ax.set_title(STREAMS[stream], color=INK, fontsize=11)
+        ax.set_xlabel(f"Regret reduction vs. baseline at t = {T:,}  (higher is better)", color=INK2, fontsize=9)
+        ax.xaxis.set_major_formatter(percent)
+        style_axes(ax, "x")
+    axes[0].set_yticks(rows, [label(c) for c in configs])
+    axes[0].tick_params(axis="y", length=0)
+    axes[1].tick_params(axis="y", length=0)
+    lo, hi = axes[0].get_xlim()
+    axes[0].set_xlim(lo, hi + 3)  # room for the value labels
+    handles = [plt.Rectangle((0, 0), 1, 1, color=ALGO_COLOR[a]) for a in ("nb2", "nb3")]
+    fig.legend(handles, ["NB2", "NB3"], loc="upper center", ncol=2, frameon=False, fontsize=9,
+               bbox_to_anchor=(0.5, 1.0))
+    fig.text(0.99, 0.01, f"Reduction = 1 - regret / baseline regret, mean of {n} seeds; error bars show 95% bootstrap CI. "
+             "0 = that algorithm's own baseline.", ha="right", va="bottom", fontsize=8, color=MUTED)
     fig.tight_layout(rect=(0, 0.03, 1, 0.95))
     fig.savefig(out, dpi=200)
     plt.close(fig)
@@ -159,8 +213,9 @@ def plot_curves(curves, out):
 
 
 def print_table(curves, n, T):
-    """Markdown table of final regret (mean ± std) and its change from that algorithm's baseline."""
-    print(f"\nFinal cumulated regret at t = {T:,}, mean ± std over {n} seeds (change vs. baseline):\n")
+    """Markdown table of final regret (mean ± std) and its reduction vs. that algorithm's baseline."""
+    print(f"\nFinal cumulated regret at t = {T:,}, mean ± std over {n} seeds "
+          "(reduction vs. baseline, higher is better):\n")
     cols = [(a, s) for a in ("nb2", "nb3") for s in STREAMS]
     print("| Configuration | " + " | ".join(f"{a.upper()} {STREAMS[s].lower()}" for a, s in cols) + " |")
     print("|---|" + "---:|" * len(cols))
@@ -168,7 +223,7 @@ def print_table(curves, n, T):
         cells = []
         for a, s in cols:
             f, base = curves[c, a, s][:, -1], curves["baseline", a, s][:, -1].mean()
-            delta = "" if c == "baseline" else f" ({(f.mean() - base) / base:+.1%})"
+            delta = "" if c == "baseline" else f" ({(base - f.mean()) / base:+.1%})"
             cells.append(f"{f.mean() / 1e3:.1f}k ± {f.std(ddof=1) / 1e3:.1f}k{delta}")
         print(f"| {label(c)} | " + " | ".join(cells) + " |")
     print(f"\nAccuracy = {OPT} - regret / T for the full model: " + ", ".join(
@@ -189,6 +244,7 @@ def main():
     curves = {(c, algo, s): load(c, algo, s, seeds, a.T) for c in ORDER for algo in ("nb2", "nb3") for s in STREAMS}
     a.out.mkdir(parents=True, exist_ok=True)
     plot_final(curves, a.seeds, a.T, a.out / "ablation_final.png")
+    plot_reduction(curves, a.seeds, a.T, a.out / "ablation_reduction.png")
     plot_curves(curves, a.out / "ablation_curves.png")
     print_table(curves, a.seeds, a.T)
 
