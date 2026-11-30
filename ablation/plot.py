@@ -7,6 +7,9 @@ ablation_final.png      final cumulative regret (t = T) of every configuration: 
 ablation_reduction.png  regret reduction vs. the baseline at t = T, 1 - regret / baseline regret (higher is better):
                         mean over seeds with a 95% bootstrap interval.
 ablation_curves.png     mean regret curves of the baseline, each single improvement and all three together.
+ablation_table.png      the summary table: final regret mean ± std and reduction vs. baseline of every configuration.
+ablation_summary.csv    the same numbers as a long table (one row per configuration, algorithm and stream), with the
+                        reduction's 95% bootstrap interval and accuracy = OPT - regret / T.
 
 Rows 1, 2, 3 and 8 come from improvement/shared_committee, improvement/logit_bce, improvement/adamw and reproduce
 (ablation_bandit.py reproduces them exactly for the same seed); rows 4-7 from ablation/results.
@@ -17,6 +20,7 @@ from pathlib import Path
 
 import matplotlib
 import numpy as np
+import pandas as pd
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -55,6 +59,7 @@ CURVE_STYLE = {  # baseline and full model frame the three single improvements
     "shared_bce_adamw": dict(color=INK, lw=2.4),
 }
 STREAMS = {"stat": "Stationary", "nonstat": "Non-stationary"}
+ALGOS = ("nb2", "nb3")
 
 
 def label(config):
@@ -132,6 +137,8 @@ def reduction(curves, config, algo, stream, rng, draws=10_000):
     """Final regret reduction vs. the baseline, 1 - mean(config) / mean(baseline), and its 95% bootstrap interval.
     The seeds of the configuration and of the baseline are resampled independently."""
     c, b = curves[config, algo, stream][:, -1], curves["baseline", algo, stream][:, -1]
+    if config == "baseline":
+        return 0.0, np.nan, np.nan
     point = 1 - c.mean() / b.mean()
     if len(c) < 2:
         return point, point, point
@@ -140,17 +147,35 @@ def reduction(curves, config, algo, stream, rng, draws=10_000):
     return point, lo, hi
 
 
-def plot_reduction(curves, n, T, out):
+def summarize(curves, T):
+    """One row per (configuration, algorithm, stream), in ORDER: final regret over the seeds, its reduction vs. that
+    algorithm's baseline with a 95% bootstrap interval, and accuracy = OPT - regret / T."""
+    rng = np.random.default_rng(0)
+    rows = []
+    for c in ORDER:
+        for algo in ALGOS:
+            for stream in STREAMS:
+                final = curves[c, algo, stream][:, -1]
+                red, lo, hi = reduction(curves, c, algo, stream, rng)
+                rows.append(dict(config=c, label=label(c), algo=algo, stream=stream, seeds=len(final),
+                                 regret_mean=final.mean(), regret_std=final.std(ddof=1) if len(final) > 1 else 0.0,
+                                 reduction=red, reduction_ci_low=lo, reduction_ci_high=hi,
+                                 accuracy=OPT - final.mean() / T))
+    return pd.DataFrame(rows)
+
+
+def plot_reduction(df, n, T, out):
     """Horizontal bars of the regret reduction vs. the baseline at t = T: one row per configuration, NB2 and NB3
     side by side, one panel per stream, one shared x axis. The baseline is the zero line."""
     configs = ORDER[1:]
-    rng = np.random.default_rng(0)
+    d = df.set_index(["config", "algo", "stream"])
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.4), sharex=True, sharey=True)
     rows = np.arange(len(configs))[::-1]  # single improvements at the top, all three at the bottom
     h = 0.36
     for ax, stream in zip(axes, STREAMS):
-        for j, algo in enumerate(("nb2", "nb3")):
-            r = 100 * np.array([reduction(curves, c, algo, stream, rng) for c in configs])  # (configs, 3)
+        for j, algo in enumerate(ALGOS):
+            r = 100 * d.loc[[(c, algo, stream) for c in configs],
+                            ["reduction", "reduction_ci_low", "reduction_ci_high"]].to_numpy()  # (configs, 3)
             y = rows + (h / 2 + 0.02 if j == 0 else -h / 2 - 0.02)
             ax.barh(y, r[:, 0], height=h, color=ALGO_COLOR[algo], zorder=2)
             ax.errorbar(r[:, 0], y, xerr=[r[:, 0] - r[:, 1], r[:, 2] - r[:, 0]], fmt="none", ecolor=INK,
@@ -212,22 +237,72 @@ def plot_curves(curves, out):
     print("saved", out)
 
 
-def print_table(curves, n, T):
+def plot_table(df, n, T, out):
+    """The summary table as a figure, booktabs style: each cell holds the final regret (mean ± std) and, below it,
+    the reduction vs. that algorithm's baseline. The lowest regret of each column is bold."""
+    d = df.set_index(["config", "algo", "stream"])
+    cols = [(a, s) for a in ALGOS for s in STREAMS]
+    best = {col: min(ORDER, key=lambda c: d.loc[(c, *col), "regret_mean"]) for col in cols}
+    W, top, head, row = 11.0, 0.25, 0.85, 0.52  # layout in inches, y grows downwards
+    body = top + head
+    H = body + row * len(ORDER) + 0.55
+    fig = plt.figure(figsize=(W, H))
+    ax = fig.add_axes((0, 0, 1, 1))
+    ax.set_xlim(0, W)
+    ax.set_ylim(H, 0)
+    ax.axis("off")
+    left, right, name_x = 0.25, W - 0.25, 0.35
+    col_x = [3.55 + 2.1 * i for i in range(len(cols))]  # column centres
+    rule = dict(color=INK, solid_capstyle="butt")
+    ax.plot([left, right], [top, top], lw=1.2, **rule)
+    for i, algo in enumerate(ALGOS):  # spanning header with its own short rule
+        x0, x1 = col_x[2 * i] - 0.9, col_x[2 * i + 1] + 0.9
+        ax.text((x0 + x1) / 2, top + 0.22, algo.upper(), ha="center", va="center", fontsize=10, color=INK,
+                fontweight="bold")
+        ax.plot([x0, x1], [top + 0.4, top + 0.4], lw=0.6, **rule)
+    for x, (_, stream) in zip(col_x, cols):
+        ax.text(x, top + 0.62, STREAMS[stream], ha="center", va="center", fontsize=9.5, color=INK)
+    ax.text(name_x, top + 0.62, "Configuration", ha="left", va="center", fontsize=9.5, color=INK)
+    ax.plot([left, right], [body, body], lw=0.6, **rule)
+    for i, c in enumerate(ORDER):
+        y = body + row * (i + 0.5)
+        ax.text(name_x, y, label(c), ha="left", va="center", fontsize=9.5, color=INK)
+        for x, col in zip(col_x, cols):
+            r = d.loc[(c, *col)]
+            weight = "bold" if best[col] == c else "normal"
+            ax.text(x, y - 0.1, f"{r.regret_mean / 1e3:.1f}k ± {r.regret_std / 1e3:.1f}k", ha="center", va="center",
+                    fontsize=9.5, color=INK, fontweight=weight)
+            ax.text(x, y + 0.13, "—" if c == "baseline" else f"{r.reduction:+.1%}", ha="center", va="center",
+                    fontsize=8.5, color=INK2, fontweight=weight)
+        if i in (0, 3, 6):  # separate 0 / 1 / 2 / 3 improvements
+            ax.plot([left, right], [body + row * (i + 1)] * 2, lw=0.5, color=AXIS)
+    bottom = body + row * len(ORDER)
+    ax.plot([left, right], [bottom, bottom], lw=1.2, **rule)
+    ax.text(left, bottom + 0.3, f"Final cumulated regret at t = {T:,}, mean ± std over {n} seeds; below it, the regret "
+            "reduction vs. that algorithm's baseline (higher is better). Bold: lowest regret in each column.",
+            ha="left", va="center", fontsize=8, color=MUTED)
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
+    print("saved", out)
+
+
+def print_table(df, n, T):
     """Markdown table of final regret (mean ± std) and its reduction vs. that algorithm's baseline."""
+    d = df.set_index(["config", "algo", "stream"])
+    cols = [(a, s) for a in ALGOS for s in STREAMS]
     print(f"\nFinal cumulated regret at t = {T:,}, mean ± std over {n} seeds "
           "(reduction vs. baseline, higher is better):\n")
-    cols = [(a, s) for a in ("nb2", "nb3") for s in STREAMS]
     print("| Configuration | " + " | ".join(f"{a.upper()} {STREAMS[s].lower()}" for a, s in cols) + " |")
     print("|---|" + "---:|" * len(cols))
     for c in ORDER:
         cells = []
-        for a, s in cols:
-            f, base = curves[c, a, s][:, -1], curves["baseline", a, s][:, -1].mean()
-            delta = "" if c == "baseline" else f" ({(base - f.mean()) / base:+.1%})"
-            cells.append(f"{f.mean() / 1e3:.1f}k ± {f.std(ddof=1) / 1e3:.1f}k{delta}")
+        for col in cols:
+            r = d.loc[(c, *col)]
+            delta = "" if c == "baseline" else f" ({r.reduction:+.1%})"
+            cells.append(f"{r.regret_mean / 1e3:.1f}k ± {r.regret_std / 1e3:.1f}k{delta}")
         print(f"| {label(c)} | " + " | ".join(cells) + " |")
     print(f"\nAccuracy = {OPT} - regret / T for the full model: " + ", ".join(
-        f"{a.upper()} {s} {OPT - curves['shared_bce_adamw', a, s][:, -1].mean() / T:.3f}" for a, s in cols))
+        f"{a.upper()} {s} {d.loc[('shared_bce_adamw', a, s), 'accuracy']:.3f}" for a, s in cols))
 
 
 def main():
@@ -241,12 +316,16 @@ def main():
         ap.error(f"T must be a positive multiple of {EVERY}; seeds in 1..{max(T_975)}; seed-offset nonnegative")
     seeds = range(a.seed_offset, a.seed_offset + a.seeds)
     # Load and check every input before writing any figure.
-    curves = {(c, algo, s): load(c, algo, s, seeds, a.T) for c in ORDER for algo in ("nb2", "nb3") for s in STREAMS}
+    curves = {(c, algo, s): load(c, algo, s, seeds, a.T) for c in ORDER for algo in ALGOS for s in STREAMS}
+    df = summarize(curves, a.T)
     a.out.mkdir(parents=True, exist_ok=True)
     plot_final(curves, a.seeds, a.T, a.out / "ablation_final.png")
-    plot_reduction(curves, a.seeds, a.T, a.out / "ablation_reduction.png")
+    plot_reduction(df, a.seeds, a.T, a.out / "ablation_reduction.png")
     plot_curves(curves, a.out / "ablation_curves.png")
-    print_table(curves, a.seeds, a.T)
+    plot_table(df, a.seeds, a.T, a.out / "ablation_table.png")
+    df.to_csv(a.out / "ablation_summary.csv", index=False, float_format="%.6g")
+    print("saved", a.out / "ablation_summary.csv")
+    print_table(df, a.seeds, a.T)
 
 
 if __name__ == "__main__":
