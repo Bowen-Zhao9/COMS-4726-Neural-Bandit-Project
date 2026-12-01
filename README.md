@@ -22,6 +22,7 @@ improvement/
   logit_bce/               improvement 2: logit output + binary cross-entropy loss
   adamw/                   improvement 3: AdamW instead of SGD
 ablation/                  all 8 on/off combinations of the three improvements
+paper/                     final report (LaTeX source and PDF)
 requirements.txt
 ```
 
@@ -72,6 +73,19 @@ python ablation/plot.py
 - `ablation_curves.png`: cumulative regret curves
 - `ablation_reduction.png`: regret reduction relative to the baseline
 - `ablation_summary.csv` / `ablation_table.png`: summary table (mean/std regret, reduction with CI, accuracy)
+
+### Paper
+`paper/` contains the final report, *Modernizing NeuralBandit with Shared Representations, BCE, and AdamW*.
+
+- `Final_report.tex`: LaTeX source (ACM `sigconf` template).
+- `refs.bib`: bibliography.
+- `Final_report.pdf`: compiled report.
+
+The report includes its figures from `../reproduce/` and `../ablation/`, so compile it from inside `paper/`:
+
+```bash
+cd paper && latexmk -pdf Final_report.tex
+```
 
 ## Results
 

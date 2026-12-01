@@ -11,3 +11,13 @@ reproduce/data/
 
 # Smoke-test outputs
 reproduce/results_smoke/
+
+# LaTeX build files
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
